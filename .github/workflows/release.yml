@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    runs-on: macos-15
+    strategy:
+      matrix:
+        arch: [arm64, x86_64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build release binary
+        run: |
+          swift build -c release --arch ${{ matrix.arch }}
+          cp .build/release/kslint kslint-${{ matrix.arch }}-apple-macosx
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kslint-${{ matrix.arch }}-apple-macosx
+          path: kslint-${{ matrix.arch }}-apple-macosx
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            kslint-arm64-apple-macosx/kslint-arm64-apple-macosx
+            kslint-x86_64-apple-macosx/kslint-x86_64-apple-macosx
+          generate_release_notes: true
+
+  update-tap:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+
+      - name: Compute SHA256
+        id: sha
+        run: |
+          echo "arm64=$(shasum -a 256 kslint-arm64-apple-macosx/kslint-arm64-apple-macosx | cut -d' ' -f1)" >> $GITHUB_OUTPUT
+          echo "x86_64=$(shasum -a 256 kslint-x86_64-apple-macosx/kslint-x86_64-apple-macosx | cut -d' ' -f1)" >> $GITHUB_OUTPUT
+
+      - name: Update Homebrew tap
+        uses: peter-evans/repository-dispatch@v3
+        with:
+          token: ${{ secrets.TAP_TOKEN }}
+          repository: ray-rxc/homebrew-tap
+          event-type: update-formula
+          client-payload: |
+            {
+              "version": "${{ github.ref_name }}",
+              "arm64_sha": "${{ steps.sha.outputs.arm64 }}",
+              "x86_64_sha": "${{ steps.sha.outputs.x86_64 }}"
+            }
